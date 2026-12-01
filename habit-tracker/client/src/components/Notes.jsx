@@ -3,6 +3,7 @@ import { ArrowLeft, Mic, MicOff, Pin, Plus, Search, Trash2, X } from 'lucide-rea
 import { api } from '../api';
 import RichEditor from './RichEditor';
 import { Card, btn, btnP, iconBtn, inp } from './ui';
+import useSpeechRecognition from './useSpeechRecognition';
 
 const MAX = 3000000; // characters; images count towards this
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -24,27 +25,22 @@ export default function Notes() {
   const [ek, setEk] = useState(0); // changes when a note is opened, so the editor reloads its text
   const [err, setErr] = useState('');
   const [addingTopic, setAddingTopic] = useState(false);
-  const [listening, setListening] = useState(false);
   const [voiceInsert, setVoiceInsert] = useState(null);
   const saving = useRef(false);
   const topicLock = useRef(false);
-  const recognitionRef = useRef(null);
   const voiceInsertId = useRef(0);
   const draftRef = useRef(null);
+  const dirtyRef = useRef(dirty);
   draftRef.current = draft;
+  dirtyRef.current = dirty;
+
+  const voice = useSpeechRecognition((text) => {
+    const separator = plain(draftRef.current?.content || '') ? ' ' : '';
+    setVoiceInsert({ id: ++voiceInsertId.current, text: `${separator}${text} ` });
+  });
 
   useEffect(() => {
     Promise.all([api.get('/notes'), api.get('/topics')]).then(([n, t]) => { setNotes(n); setTopics(t); }).catch((e) => setErr(e.message));
-  }, []);
-
-  useEffect(() => () => {
-    const recognition = recognitionRef.current;
-    recognitionRef.current = null;
-    if (!recognition) return;
-    recognition.onresult = null;
-    recognition.onerror = null;
-    recognition.onend = null;
-    try { recognition.stop(); } catch { /* recognition may already be stopped */ }
   }, []);
 
   const names = useMemo(() => {
@@ -99,65 +95,18 @@ export default function Notes() {
     return () => clearTimeout(t);
   }, [draft, dirty]); // eslint-disable-line
 
-  const toggleVoiceInput = () => {
-    if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch { /* recognition may already be stopped */ }
-      return;
+  const back = async () => {
+    if (voice.active) {
+      await voice.stop();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setErr('Voice typing is not supported in this browser. Try Chrome or Edge.');
-      return;
-    }
-    setErr('');
-    const recognition = new SpeechRecognition();
-    recognition.lang = navigator.language || 'en-IN';
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.onresult = (event) => {
-      const text = Array.from(event.results).slice(event.resultIndex)
-        .filter((result) => result.isFinal)
-        .map((result) => result[0]?.transcript?.trim())
-        .filter(Boolean)
-        .join(' ');
-      if (!text) return;
-      const separator = plain(draftRef.current?.content || '') ? ' ' : '';
-      setVoiceInsert({ id: ++voiceInsertId.current, text: `${separator}${text} ` });
-    };
-    recognition.onerror = (event) => {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        setErr('Allow microphone access in your browser to use voice typing.');
-      } else if (event.error === 'network') {
-        setErr('Voice typing needs an internet connection.');
-      } else if (event.error === 'no-speech') {
-        setErr('No speech was detected. Tap Speak and try again.');
-      } else if (event.error !== 'aborted') {
-        setErr(`Voice typing stopped (${event.error || 'unknown error'}).`);
-      }
-    };
-    recognition.onend = () => {
-      if (recognitionRef.current === recognition) recognitionRef.current = null;
-      setListening(false);
-    };
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-      setListening(true);
-    } catch {
-      recognitionRef.current = null;
-      setListening(false);
-      setErr('Could not start voice typing. Please try again.');
-    }
+    const currentDraft = draftRef.current;
+    if (dirtyRef.current && !(await save(currentDraft))) return;
+    setDraft(null);
   };
-
-  const stopVoiceInput = () => {
-    try { recognitionRef.current?.stop(); } catch { /* recognition may already be stopped */ }
-  };
-
-  const back = async () => { if (dirty && !(await save())) return; stopVoiceInput(); setDraft(null); };
   const del = async () => {
     if (!window.confirm('Delete this note?')) return;
-    stopVoiceInput();
+    if (voice.active) await voice.stop();
     try { if (draft._id) await api.del('/notes/' + draft._id); setNotes((l) => l.filter((n) => n._id !== draft._id)); setDraft(null); }
     catch (e) { setErr(e.message); }
   };
@@ -200,10 +149,13 @@ export default function Notes() {
           </select>
           <input list="subs" aria-label="Sub-topic" className={`${inp} w-32 py-1`} placeholder="Sub-topic" maxLength={40} value={draft.section || ''} onChange={(e) => update({ section: e.target.value })} />
           <datalist id="subs">{subs(draft.type).map((s) => <option key={s} value={s} />)}</datalist>
-          <button type="button" className={`${listening ? 'bg-red-600 text-white hover:bg-red-700' : btn} inline-flex items-center gap-1.5 px-2.5 py-1 text-xs`} onClick={toggleVoiceInput}
-            aria-label={listening ? 'Stop voice typing' : 'Start voice typing'} aria-pressed={listening} title={listening ? 'Stop voice typing' : 'Speak to add text to this note'}>
-            {listening ? <MicOff size={15} /> : <Mic size={15} />}{listening ? 'Listening…' : 'Speak'}
+          <button type="button" className={`${voice.active ? 'bg-red-600 text-white hover:bg-red-700' : btn} inline-flex items-center gap-1.5 px-2.5 py-1 text-xs`} onClick={voice.toggle}
+            aria-label={voice.active ? 'Stop voice typing' : 'Start voice typing'} aria-pressed={voice.active} title={voice.active ? 'Stop voice typing' : 'Speak to add text to this note'}>
+            {voice.active ? <MicOff size={15} /> : <Mic size={15} />}{voice.status === 'retrying' ? 'Reconnecting…' : voice.active ? 'Listening…' : 'Speak'}
           </button>
+          {voice.interim && <span aria-live="polite" className="max-w-40 text-xs text-zinc-500">Hearing: {voice.interim}</span>}
+          {voice.status === 'processing' && !voice.interim && <span role="status" className="text-xs text-zinc-500">Processing speech…</span>}
+          {voice.message && <span role="status" className="max-w-48 text-xs text-red-500">{voice.message}</span>}
           <span className="ml-auto text-xs text-zinc-500">{state === 'saving' ? 'Saving...' : state === 'saved' ? 'Saved' : 'Unsaved changes'}</span>
           <button className={iconBtn} aria-label="Pin note" onClick={() => update({ pinned: !draft.pinned })}><Pin size={16} className={draft.pinned ? 'text-indigo-500' : ''} /></button>
           <button className={iconBtn} aria-label="Delete note" onClick={del}><Trash2 size={16} /></button>

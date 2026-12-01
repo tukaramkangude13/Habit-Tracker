@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { fmt, parse } from '../lib';
 import { Bar, Card, Field, btn, btnP, iconBtn, inp } from './ui';
+import VoiceInputButton, { appendSpokenText } from './VoiceInputButton';
 
 const CATS = ['Food', 'Transport', 'Books & Study', 'Rent', 'Fees', 'Bills & Recharge', 'Entertainment', 'Health', 'Shopping', 'Other'];
 const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -139,7 +140,10 @@ export default function Expenses({ today }) {
             <Field label="Amount (₹)"><input type="number" min="0" step="0.01" className={inp} value={f.amount} onChange={set('amount')} placeholder="0" /></Field>
             <Field label="Category"><select className={inp} value={f.category} onChange={set('category')}>{CATS.map((c) => <option key={c}>{c}</option>)}</select></Field>
             <Field label="Date"><input type="date" className={inp} value={f.date} onChange={set('date')} /></Field>
-            <Field label="Note (optional)"><input maxLength={100} className={inp} value={f.note} onChange={set('note')} placeholder="e.g. Lunch at canteen" /></Field>
+            <Field label="Note (optional)"><div className="flex items-stretch gap-2">
+              <input maxLength={100} className={`${inp} min-w-0 flex-1`} value={f.note} onChange={set('note')} placeholder="e.g. Lunch at canteen" />
+              <VoiceInputButton onTranscript={(spoken) => setF((current) => ({ ...current, note: appendSpokenText(current.note, spoken) }))} />
+            </div></Field>
             {err && <p role="alert" className="text-xs text-red-500 sm:col-span-2">{err}</p>}
             <div className="flex gap-2 sm:col-span-2">
               <button disabled={savingEntry} className={btnP}>{savingEntry ? 'Saving…' : editId ? 'Save changes' : 'Add expense'}</button>

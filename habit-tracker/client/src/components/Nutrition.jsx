@@ -25,11 +25,13 @@ import {
   Bar,
   Card,
   Field,
+  Modal,
   btn,
   btnP,
   iconBtn,
   inp
 } from './ui';
+import VoiceInputButton, { appendSpokenText } from './VoiceInputButton';
 
 const blank = {
   age: '',
@@ -267,7 +269,8 @@ export default function Nutrition({ today }) {
   const [kg, setKg] = useState('');
   const [date, setDate] = useState(today);
   const [meal, setMeal] = useState(mealNow());
-  const [qty, setQty] = useState(1);
+  const [pendingFood, setPendingFood] = useState(null);
+  const [pendingQty, setPendingQty] = useState(1);
   const [addingFood, setAddingFood] = useState(false);
   const [savingWeight, setSavingWeight] = useState(false);
   const foodLock = useRef(false);
@@ -301,7 +304,7 @@ export default function Nutrition({ today }) {
   const guard = (fn) => async (...args) => {
     try {
       setErr('');
-      await fn(...args);
+      return await fn(...args);
     } catch (x) {
       setErr(x.message);
     }
@@ -318,13 +321,14 @@ export default function Nutrition({ today }) {
     kcal,
     protein,
     carbs = 0,
-    fat = 0
+    fat = 0,
+    quantity = 1
   ) => {
     if (foodLock.current) return false;
     foodLock.current = true;
     setAddingFood(true);
     try {
-    const q = Number(qty);
+    const q = Number(quantity);
 
     if (!(q >= 0.1 && q <= 20)) {
       throw new Error(
@@ -360,7 +364,25 @@ export default function Nutrition({ today }) {
     }
   };
 
-  const addFood = guard(post);
+  const openFoodPicker = (name, kcal, protein, carbs = 0, fat = 0, isCustom = false) => {
+    setErr('');
+    setPendingFood({ name, kcal, protein, carbs, fat, isCustom });
+    setPendingQty(1);
+  };
+
+  const savePendingFood = async () => {
+    if (!pendingFood) return;
+    const q = Number(pendingQty);
+    if (!(Number.isFinite(q) && q >= 0.1 && q <= 20)) {
+      throw new Error('Quantity must be between 0.1 and 20.');
+    }
+    const added = await post(pendingFood.name, pendingFood.kcal, pendingFood.protein, pendingFood.carbs, pendingFood.fat, q);
+    if (!added) throw new Error('Food could not be added. Please try again.');
+    if (pendingFood.isCustom) {
+      setCustom({ name: '', kcal: '', protein: '', carbs: '', fat: '' });
+    }
+    setPendingFood(null);
+  };
 
   const delFood = guard(async (id) => {
     await api.del('/foodlogs/' + id);
@@ -370,32 +392,27 @@ export default function Nutrition({ today }) {
     );
   });
 
-  const addCustom = guard(async (e) => {
+  const addCustom = (e) => {
     e.preventDefault();
-
     if (!custom.name.trim() || !(+custom.kcal > 0)) {
-      throw new Error(
-        'Enter a food name and its calories per serving.'
-      );
+      setErr('Enter a food name and its calories per serving.');
+      return;
     }
-
-    const added = await post(
+    const macros = [custom.kcal, custom.protein || 0, custom.carbs || 0, custom.fat || 0].map(Number);
+    if (macros.some((value) => !Number.isFinite(value) || value < 0)) {
+      setErr('Nutrition values must be valid non-negative numbers.');
+      return;
+    }
+    setErr('');
+    openFoodPicker(
       custom.name.trim(),
       +custom.kcal,
       +custom.protein || 0,
       +custom.carbs || 0,
-      +custom.fat || 0
+      +custom.fat || 0,
+      true
     );
-    if (!added) return;
-
-    setCustom({
-      name: '',
-      kcal: '',
-      protein: '',
-      carbs: '',
-      fat: ''
-    });
-  });
+  };
 
   const addWeight = guard(async (e) => {
     e.preventDefault();
@@ -674,20 +691,6 @@ export default function Nutrition({ today }) {
                 </button>
               ))}
 
-              <label className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
-                Servings
-
-                <input
-                  type="number"
-                  min="0.1"
-                  max="20"
-                  step="0.5"
-                  aria-label="Servings"
-                  value={qty}
-                  onChange={(e) => setQty(e.target.value)}
-                  className={`${inp} w-20 py-1`}
-                />
-              </label>
             </div>
 
            <div className="space-y-4">
@@ -703,7 +706,7 @@ export default function Nutrition({ today }) {
           key={n}
           type="button"
           disabled={addingFood}
-          onClick={() => addFood(n, k, p, c, f)}
+          onClick={() => openFoodPicker(n, k, p, c, f)}
           className={`${btn} py-1 text-xs`}
         >
           <Plus size={12} />
@@ -725,7 +728,7 @@ export default function Nutrition({ today }) {
           key={n}
           type="button"
           disabled={addingFood}
-          onClick={() => addFood(n, k, p, c, f)}
+          onClick={() => openFoodPicker(n, k, p, c, f)}
           className={`${btn} py-1 text-xs`}
         >
           <Plus size={12} />
@@ -743,19 +746,22 @@ export default function Nutrition({ today }) {
               onSubmit={addCustom}
               className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3"
             >
-              <input
-                aria-label="Food name"
-                className={inp}
-                placeholder="Food name"
-                value={custom.name}
-                onChange={(e) =>
-                  setCustom({
-                    ...custom,
-                    name: e.target.value
-                  })
-                }
-                required
-              />
+              <div className="col-span-2 flex min-w-0 items-stretch gap-2 sm:col-span-1">
+                <input
+                  aria-label="Food name"
+                  className={`${inp} min-w-0 flex-1`}
+                  placeholder="Food name"
+                  value={custom.name}
+                  onChange={(e) =>
+                    setCustom({
+                      ...custom,
+                      name: e.target.value
+                    })
+                  }
+                  required
+                />
+                <VoiceInputButton onTranscript={(spoken) => setCustom((current) => ({ ...current, name: appendSpokenText(current.name, spoken) }))} />
+              </div>
 
               <input
                 aria-label="Calories per serving"
@@ -818,7 +824,7 @@ export default function Nutrition({ today }) {
                 }
               />
 
-              <button disabled={addingFood} className={btnP}>{addingFood ? 'Adding…' : 'Add food'}</button>
+              <button disabled={addingFood} className={btnP}>{addingFood ? 'Opening…' : 'Choose quantity'}</button>
             </form>
 
             <p className="mt-2 text-xs text-zinc-400">
@@ -995,6 +1001,72 @@ export default function Nutrition({ today }) {
           </Card>
         </div>
       </div>
+
+      {pendingFood && (
+        <Modal
+          title={`Add ${pendingFood.name}`}
+          onClose={() => setPendingFood(null)}
+          onSubmit={savePendingFood}
+        >
+          <p className="text-sm text-zinc-500">
+            Choose servings or enter an amount. Nutrition totals update as you type.
+          </p>
+
+          <div className="grid grid-cols-4 gap-2" aria-label="Choose a quantity">
+            {[1, 2, 3, 6].map((amount) => (
+              <button
+                key={amount}
+                type="button"
+                aria-pressed={Number(pendingQty) === amount}
+                onClick={() => setPendingQty(amount)}
+                className={`${btn} ${Number(pendingQty) === amount ? on : ''}`}
+              >
+                {amount} {amount === 1 ? 'serving' : 'servings'}
+              </button>
+            ))}
+          </div>
+
+          <Field label="Quantity (servings)">
+            <input
+              autoFocus
+              aria-label="Quantity in servings"
+              type="number"
+              min="0.1"
+              max="20"
+              step="0.1"
+              className={inp}
+              value={pendingQty}
+              onChange={(event) => setPendingQty(event.target.value)}
+              required
+            />
+          </Field>
+
+          <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold">Nutrition for this amount</h4>
+              <span className="text-xs text-zinc-500">{meal} · {fmt(date)}</span>
+            </div>
+            {Number(pendingQty) >= 0.1 && Number(pendingQty) <= 20 ? (
+              <dl className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                {[
+                  ['Calories', `${Math.round(pendingFood.kcal * Number(pendingQty))} kcal`],
+                  ['Protein', `${Math.round(pendingFood.protein * Number(pendingQty) * 10) / 10} g`],
+                  ['Carbs', `${Math.round(pendingFood.carbs * Number(pendingQty) * 10) / 10} g`],
+                  ['Fat', `${Math.round(pendingFood.fat * Number(pendingQty) * 10) / 10} g`]
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-lg bg-zinc-50 p-2 dark:bg-zinc-800/60">
+                    <dd className="font-semibold">{value}</dd>
+                    <dt className="text-xs text-zinc-500">{label}</dt>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="text-sm text-amber-600">Enter a quantity from 0.1 to 20 servings.</p>
+            )}
+          </div>
+          <p className="text-xs text-zinc-500">Press Enter or choose Save to add this food to your diary.</p>
+        </Modal>
+      )}
     </div>
   );
 }

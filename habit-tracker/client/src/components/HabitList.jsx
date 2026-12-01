@@ -3,6 +3,7 @@ import { Check, Flame, Pencil, Plus, Trash2 } from 'lucide-react';
 import { key, streakOf } from '../lib';
 import { findActiveHabitNameDuplicate, isHabitNameActive, newestPastHabitPerName, normalizeHabitName, pastHabitLabel } from '../habitRules';
 import { Card, Modal, Field, ICONS, inp, btn, btnP, iconBtn } from './ui';
+import VoiceInputButton, { appendSpokenText } from './VoiceInputButton';
 
 const blank = { name: '', icon: 'target', frequency: 'daily', goal: '', reminder: '', startDate: key(), endDate: '' };
 
@@ -24,7 +25,10 @@ function HabitModal({ habit, today, allHabits, onClose, onSave }) {
   };
   return (
     <Modal title={f._id ? 'Edit habit' : 'New habit'} onClose={onClose} onSubmit={submit}>
-      <Field label="Habit name"><input autoFocus className={inp} value={f.name} onChange={set('name')} placeholder="e.g. Morning run" /></Field>
+      <Field label="Habit name"><div className="flex items-stretch gap-2">
+        <input autoFocus className={`${inp} min-w-0 flex-1`} value={f.name} onChange={set('name')} placeholder="e.g. Morning run" />
+        <VoiceInputButton onTranscript={(spoken) => setF((current) => ({ ...current, name: appendSpokenText(current.name, spoken) }))} />
+      </div></Field>
       <Field label="Icon">
         <div className="flex flex-wrap gap-2">
           {Object.entries(ICONS).map(([k, I]) => (
